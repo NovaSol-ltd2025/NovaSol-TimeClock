@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { UserRight, SupabaseConfig, Branch } from './types';
+import { getThaiTimeStrWithSeconds, getThaiPeriodLabel, APP_TIME_ZONE } from './dateUtils';
 import { Clock, Shield, Building2, Database, UserCheck, LogOut, CheckCircle2 } from 'lucide-react';
 
 interface HeaderProps {
@@ -32,8 +33,22 @@ export const Header: React.FC<HeaderProps> = ({
     return () => clearInterval(timer);
   }, []);
 
+  // หมายเหตุสำคัญ: เดิมใช้ d.toLocaleTimeString('th-TH', {...}) โดยไม่ระบุ hour12/hourCycle
+  // ทำให้มือถือบางรุ่น (โดยเฉพาะ locale th-TH บน Android) ตีความเป็นแบบ 12 ชม. โดยไม่มี AM/PM กำกับ
+  // พนักงานจึงเห็นเวลา 18:00 น. (6 โมงเย็น) แสดงเป็น "06:00 น." ทำให้สับสนว่าเป็นเช้าหรือเย็น
+  // แก้โดยใช้ getThaiTimeStrWithSeconds (บังคับ 24 ชม. ชัดเจน + อิง timeZone Asia/Bangkok ตรงๆ
+  // ไม่พึ่งพาโซนเวลาของเครื่อง) และเพิ่มคำบอกช่วงเวลาของวัน (เช้า/บ่าย/เย็น/กลางคืน) กำกับไว้ด้วย
+  // เพื่อให้มั่นใจได้แม้ตัวเลขจะยังดูคล้ายกันก็ตาม
   const formatThaiDateTime = (d: Date) => {
-    const day = d.getDate();
+    const day = new Intl.DateTimeFormat('en-CA', { timeZone: APP_TIME_ZONE, day: '2-digit' }).format(d);
+    const monthIndex = parseInt(
+      new Intl.DateTimeFormat('en-CA', { timeZone: APP_TIME_ZONE, month: '2-digit' }).format(d),
+      10
+    ) - 1;
+    const yearCE = parseInt(
+      new Intl.DateTimeFormat('en-CA', { timeZone: APP_TIME_ZONE, year: 'numeric' }).format(d),
+      10
+    );
     const monthNames = [
       'ม.ค.',
       'ก.พ.',
@@ -48,14 +63,11 @@ export const Header: React.FC<HeaderProps> = ({
       'พ.ย.',
       'ธ.ค.',
     ];
-    const month = monthNames[d.getMonth()];
-    const yearBE = d.getFullYear() + 543;
-    const timeStr = d.toLocaleTimeString('th-TH', {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    });
-    return `${day} ${month} ${yearBE} | ${timeStr} น.`;
+    const month = monthNames[monthIndex];
+    const yearBE = yearCE + 543;
+    const timeStr = getThaiTimeStrWithSeconds(d);
+    const period = getThaiPeriodLabel(d);
+    return `${parseInt(day, 10)} ${month} ${yearBE} | ${timeStr} น. (24 ชม. • ${period})`;
   };
 
   return (

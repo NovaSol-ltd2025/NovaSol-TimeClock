@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Branch, Employee, AttendanceRecord, UserRight } from './types';
 import { isWithinRadius, getCurrentPosition } from './geoUtils';
-import { getThaiDateStr, getThaiTimeStr } from './dateUtils';
+import { getThaiDateStr, getThaiTimeStr, getThaiPeriodLabel } from './dateUtils';
 import {
   UserCheck,
   Camera,
@@ -85,6 +85,10 @@ export const CheckInOutModal: React.FC<CheckInOutModalProps> = ({
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [isSuccess, setIsSuccess] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
+  // นาฬิกาที่ขยับแบบ real-time แสดงในขั้นตอนยืนยัน (Step 4) เพื่อให้พนักงานเห็นชัดว่า
+  // "ตอนนี้" ระบบนับเป็นเวลาอะไร ป้องกันความสับสนเรื่อง 06:00 น. กับ 18:00 น.
+  const [displayNow, setDisplayNow] = useState<Date>(new Date());
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const selectedBranch =
     branches.find((b) => b.id === selectedBranchId) || branches[0];
@@ -198,6 +202,14 @@ export const CheckInOutModal: React.FC<CheckInOutModalProps> = ({
     }
   };
 
+  // นับเวลาแบบ real-time เฉพาะตอนอยู่ Step 4 (หน้ายืนยันบันทึกเวลา)
+  useEffect(() => {
+    if (step !== 4) return;
+    setDisplayNow(new Date());
+    const timer = setInterval(() => setDisplayNow(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, [step]);
+
   // Start Camera Stream when moving to Step 3
   useEffect(() => {
     if (step === 3 && !capturedSelfieUrl) {
@@ -263,6 +275,25 @@ export const CheckInOutModal: React.FC<CheckInOutModalProps> = ({
   const handleRetakePhoto = () => {
     setCapturedSelfieUrl(null);
     startCamera();
+  };
+
+  // ทางเลือกสำรองสำหรับพนักงานที่เปิดกล้องในหน้านี้ไม่ได้ (เช่น ไม่เคยอนุญาตสิทธิ์กล้องให้เบราว์เซอร์
+  // และไม่รู้วิธีเข้าไปแก้ไขการตั้งค่ามือถือด้วยตัวเอง) ใช้ <input type="file" capture="user">
+  // ซึ่งจะเปิดแอปกล้องของเครื่องโดยตรง (เหมือนถ่ายรูปทั่วไป) แทนที่จะขอสิทธิ์ผ่านเบราว์เซอร์
+  const handleFileCapture = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setCapturedSelfieUrl(reader.result);
+        setCameraError('');
+        stopCamera();
+      }
+    };
+    reader.readAsDataURL(file);
+    // ล้างค่า input ไว้ เผื่อพนักงานต้องการถ่ายรูปใหม่ด้วยปุ่มเดิมซ้ำ
+    e.target.value = '';
   };
 
   // Final submit handler
@@ -657,6 +688,28 @@ export const CheckInOutModal: React.FC<CheckInOutModalProps> = ({
                     )}
                   </div>
 
+                  {/* ทางเลือกสำรอง: สำหรับพนักงานที่เปิดกล้องในหน้านี้ไม่ได้ (ไม่เคยกดอนุญาตสิทธิ์กล้อง
+                      ให้เบราว์เซอร์ และไม่สะดวกเข้าไปแก้การตั้งค่ามือถือเอง) ใช้แอปกล้องของเครื่องแทน */}
+                  {!capturedSelfieUrl && (
+                    <div className="text-center">
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/*"
+                        capture="user"
+                        className="hidden"
+                        onChange={handleFileCapture}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="text-[11px] text-slate-500 hover:text-indigo-700 underline underline-offset-2 font-semibold cursor-pointer"
+                      >
+                        ถ่ายรูปในหน้านี้ไม่ได้? กดที่นี่เพื่อใช้กล้องของเครื่องแทน
+                      </button>
+                    </div>
+                  )}
+
                   {capturedSelfieUrl && (
                     <button
                       onClick={() => setStep(4)}
@@ -717,33 +770,48 @@ export const CheckInOutModal: React.FC<CheckInOutModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Clock Type Selector */}
-                  <div className="grid grid-cols-2 gap-3">
-                    <button
-                      type="button"
-                      onClick={() => { setClockType('in'); setErrorMessage(''); }}
-                      className={`p-3.5 rounded-2xl border-2 flex flex-col items-center gap-1.5 cursor-pointer transition ${
-                        clockType === 'in'
-                          ? 'border-emerald-500 bg-emerald-50 text-emerald-900 font-bold'
-                          : 'border-slate-200 bg-slate-50 text-slate-600'
-                      }`}
-                    >
-                      <LogIn className="w-5 h-5 text-emerald-600" />
-                      <span className="text-xs">ลงเวลาเข้างาน (Clock In)</span>
-                    </button>
+                  {/* เวลาปัจจุบัน แบบ 24 ชม. ชัดเจน พร้อมคำบอกช่วงเวลาของวัน (กันสับสน 06:00/18:00) */}
+                  <div className="bg-slate-900 text-white p-4 rounded-2xl flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Clock className="w-5 h-5 text-sky-400" />
+                      <span className="text-xs font-medium text-slate-300">เวลาปัจจุบัน (24 ชม.):</span>
+                    </div>
+                    <div className="text-right">
+                      <div className="font-mono font-extrabold text-xl leading-tight tracking-wide">
+                        {getThaiTimeStr(displayNow)} น.
+                      </div>
+                      <div className="text-[10px] text-sky-300 font-semibold">
+                        {getThaiPeriodLabel(displayNow)}
+                      </div>
+                    </div>
+                  </div>
 
-                    <button
-                      type="button"
-                      onClick={() => { setClockType('out'); setErrorMessage(''); }}
-                      className={`p-3.5 rounded-2xl border-2 flex flex-col items-center gap-1.5 cursor-pointer transition ${
-                        clockType === 'out'
-                          ? 'border-indigo-500 bg-indigo-50 text-indigo-900 font-bold'
-                          : 'border-slate-200 bg-slate-50 text-slate-600'
-                      }`}
-                    >
-                      <LogOut className="w-5 h-5 text-indigo-600" />
-                      <span className="text-xs">ลงเวลาออกงาน (Clock Out)</span>
-                    </button>
+                  {/* Clock Type: ระบบตรวจสอบและล็อกค่าให้อัตโนมัติ ป้องกันพนักงานกดผิด/ลงเวลาซ้ำ
+                      (ไม่มีปุ่มให้สลับเอง เพราะเคยทำให้พนักงานกดข้อ "เข้างาน" ซ้ำทั้งที่เข้างานไปแล้ว) */}
+                  <div
+                    className={`p-4 rounded-2xl border-2 flex items-center gap-3 ${
+                      clockType === 'in'
+                        ? 'border-emerald-500 bg-emerald-50 text-emerald-900'
+                        : 'border-indigo-500 bg-indigo-50 text-indigo-900'
+                    }`}
+                  >
+                    {clockType === 'in' ? (
+                      <LogIn className="w-8 h-8 text-emerald-600 shrink-0" />
+                    ) : (
+                      <LogOut className="w-8 h-8 text-indigo-600 shrink-0" />
+                    )}
+                    <div>
+                      <div className="font-extrabold text-base leading-tight">
+                        {clockType === 'in'
+                          ? 'ระบบจะบันทึก: ลงเวลาเข้างาน (Clock In)'
+                          : 'ระบบจะบันทึก: ลงเวลาออกงาน (Clock Out)'}
+                      </div>
+                      <div className="text-[11px] font-medium opacity-80 mt-0.5">
+                        {clockType === 'in'
+                          ? 'ระบบตรวจสอบแล้วว่าวันนี้ยังไม่ได้ลงเวลาเข้างาน'
+                          : 'ระบบตรวจสอบแล้วว่าวันนี้ลงเวลาเข้างานไปแล้ว จึงบันทึกเป็นเวลาออกงานให้อัตโนมัติ'}
+                      </div>
+                    </div>
                   </div>
 
                   <div>
