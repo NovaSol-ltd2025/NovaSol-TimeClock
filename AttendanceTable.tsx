@@ -224,6 +224,22 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({
     e.preventDefault();
     if (!onSaveRecord) return;
 
+    // ถ้ากำลัง "เพิ่มบันทึกเวลา" ใหม่ (ไม่ใช่แก้ไขแถวเดิม) และพนักงานคนนี้มีแถวของวันที่นี้อยู่แล้ว
+    // ให้เตือนก่อน เพื่อกันการสร้างแถวซ้ำซ้อนโดยไม่ตั้งใจ (ควรกด "แก้ไข" ที่แถวเดิมแทน)
+    if (!editingRecord) {
+      const duplicate = records.find(
+        (r) => r.employeeId === formData.employeeId && r.date === formData.date
+      );
+      if (duplicate) {
+        const proceed = window.confirm(
+          `พนักงานคนนี้มีการลงเวลาของวันที่ ${formData.date} อยู่แล้ว (เข้า ${duplicate.timeIn || '-'} / ออก ${duplicate.timeOut || '-'})\n\n` +
+            'หากต้องการแก้ไขเวลาของแถวเดิม กด "ยกเลิก" แล้วกดปุ่ม "แก้ไข" ที่แถวนั้นแทน\n' +
+            'หากตั้งใจจะเพิ่มเป็นแถวใหม่จริงๆ (เช่น กะที่ 2) กด "ตกลง" เพื่อดำเนินการต่อ'
+        );
+        if (!proceed) return;
+      }
+    }
+
     const targetBranch = branches.find((b) => b.id === formData.branchId);
     const targetEmp = employees.find((emp) => emp.id === formData.employeeId);
 

@@ -89,11 +89,21 @@ export const CheckInOutModal: React.FC<CheckInOutModalProps> = ({
   const selectedBranch =
     branches.find((b) => b.id === selectedBranchId) || branches[0];
 
-  // If already authenticated on mount, fetch GPS immediately
+  // หาแถว "เข้างานแล้วแต่ยังไม่ออกงาน" ของพนักงานคนนี้ในวันที่ระบุ (ไม่ใช่แค่แถวแรกที่เจอในอาร์เรย์
+  // เพราะแถวใหม่จาก Realtime จะถูกแทรกไว้หน้าสุด ทำให้ตำแหน่งแถวไม่สัมพันธ์กับเวลาจริง)
+  const findOpenRecord = (employeeId: string, dateStr: string) =>
+    attendanceRecords.find(
+      (r) => r.employeeId === employeeId && r.date === dateStr && r.timeIn && !r.timeOut
+    );
+
+  // If already authenticated on mount, fetch GPS immediately and auto-pick เข้างาน/ออกงาน
   useEffect(() => {
     if (linkedEmployee) {
+      const openToday = findOpenRecord(linkedEmployee.id, getThaiDateStr());
+      setClockType(openToday ? 'out' : 'in');
       fetchGpsPosition();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Validate Employee ID and PIN
@@ -136,6 +146,8 @@ export const CheckInOutModal: React.FC<CheckInOutModalProps> = ({
     }
 
     setAuthenticatedEmployee(matchedEmp);
+    const openToday = findOpenRecord(matchedEmp.id, getThaiDateStr());
+    setClockType(openToday ? 'out' : 'in');
     const targetBranchId = (!defaultBranchId && matchedEmp.branchId) ? matchedEmp.branchId : selectedBranchId;
     if (!defaultBranchId && matchedEmp.branchId) {
       setSelectedBranchId(matchedEmp.branchId);
@@ -263,16 +275,30 @@ export const CheckInOutModal: React.FC<CheckInOutModalProps> = ({
     const todayStr = getThaiDateStr(now);
     const timeStr = getThaiTimeStr(now);
 
-    // Check if employee already has an attendance record for today
-    const existingIndex = attendanceRecords.findIndex(
-      (r) => r.employeeId === authenticatedEmployee.id && r.date === todayStr
-    );
+    // หาแถว "เข้างานแล้วแต่ยังไม่ออกงาน" ของวันนี้ (ไม่ใช่แค่แถวแรกที่เจอในอาร์เรย์)
+    const openToday = findOpenRecord(authenticatedEmployee.id, todayStr);
+
+    if (clockType === 'in' && openToday) {
+      // ป้องกันการสร้างแถว "เข้างาน" ซ้ำซ้อน: พนักงานลงเวลาเข้างานไปแล้วเมื่อ openToday.timeIn น.
+      // และยังไม่ได้ลงเวลาออกงาน ถ้าปล่อยให้สร้างแถวใหม่ แถวเดิมจะค้างไม่มีเวลาออกงานตลอดไป
+      setClockType('out');
+      setErrorMessage(
+        `คุณลงเวลาเข้างานไปแล้ววันนี้เมื่อ ${openToday.timeIn} น. ระบบสลับไปที่ "ลงเวลาออกงาน" ให้แล้ว กรุณากดยืนยันอีกครั้ง`
+      );
+      return;
+    }
+
+    if (clockType === 'out' && !openToday) {
+      // ป้องกันการสร้างแถวที่มีแต่เวลาออกงานลอยๆ โดยไม่มีเวลาเข้างานคู่กัน
+      setErrorMessage('ไม่พบการลงเวลาเข้างานของวันนี้ กรุณาลงเวลาเข้างานก่อน');
+      return;
+    }
 
     let finalRecord: AttendanceRecord;
 
-    if (existingIndex >= 0 && clockType === 'out') {
-      // Update existing record with Clock-Out info
-      const existing = attendanceRecords[existingIndex];
+    if (openToday && clockType === 'out') {
+      // Update existing (open) record with Clock-Out info
+      const existing = openToday;
       finalRecord = {
         ...existing,
         timeOut: timeStr,
@@ -645,6 +671,13 @@ export const CheckInOutModal: React.FC<CheckInOutModalProps> = ({
               {/* STEP 4: CONFIRM CLOCK IN/OUT */}
               {step === 4 && authenticatedEmployee && (
                 <div className="space-y-4">
+                  {errorMessage && (
+                    <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{errorMessage}</span>
+                    </div>
+                  )}
+
                   <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-3">
                     <div className="flex items-center justify-between border-b pb-2">
                       <span className="text-xs text-slate-500 font-medium">พนักงาน:</span>
@@ -688,7 +721,7 @@ export const CheckInOutModal: React.FC<CheckInOutModalProps> = ({
                   <div className="grid grid-cols-2 gap-3">
                     <button
                       type="button"
-                      onClick={() => setClockType('in')}
+                      onClick={() => { setClockType('in'); setErrorMessage(''); }}
                       className={`p-3.5 rounded-2xl border-2 flex flex-col items-center gap-1.5 cursor-pointer transition ${
                         clockType === 'in'
                           ? 'border-emerald-500 bg-emerald-50 text-emerald-900 font-bold'
@@ -701,7 +734,7 @@ export const CheckInOutModal: React.FC<CheckInOutModalProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => setClockType('out')}
+                      onClick={() => { setClockType('out'); setErrorMessage(''); }}
                       className={`p-3.5 rounded-2xl border-2 flex flex-col items-center gap-1.5 cursor-pointer transition ${
                         clockType === 'out'
                           ? 'border-indigo-500 bg-indigo-50 text-indigo-900 font-bold'
